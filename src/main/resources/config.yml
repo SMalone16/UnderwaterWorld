@@ -1,0 +1,8 @@
+world-name: bikini_bottom_v1
+require-ocean-entry: true
+max-visits-days: 3
+reentry-days: 1
+boss-health-hearts: 15
+boss-damage-hearts: 2
+boss-radius: 24
+fish-speed: 0.32

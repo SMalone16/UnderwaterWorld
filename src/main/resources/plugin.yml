@@ -1,0 +1,10 @@
+name: UnderwaterWorld
+version: 1.0.0
+main: org.underwaterworld.UnderwaterWorld
+api-version: '1.21'
+description: An underwater exploration and survival adventure
+commands:
+  spongebob:
+    description: Visit Bikini Bottom or return to the surface
+    usage: /spongebob [mod|leave|emergency|help]
+    aliases: [bikinibottom]

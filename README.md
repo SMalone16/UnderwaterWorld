@@ -1,1 +1,43 @@
-# UnderwaterWorld
+# UnderwaterWorld — EagleSpongeBob v1.0
+
+Unofficial fan-made classroom adventure. Paper 1.21.11 / Java 21. Uses only standard blocks, entities and sounds (no Nickelodeon audio, images, or resource pack distributed). Intended for the existing Eaglercraft 1.12.2 → ViaVersion → Paper stack. No Velocity plugin required.
+
+## Build and install
+
+Run `mvn clean verify` with Java 21, or use the Build plugin GitHub Actions artifact. Copy `target/UnderwaterWorld-1.0.0.jar` into the **Paper** server's plugins directory and restart. Back up the server first. Do not install on the proxy. A new world named `bikini_bottom_v1` is generated on demand by chunks; never point world-name at an existing survival map. Set require-ocean-entry: false for classroom testing from any biome. No server repo changes are required.
+
+## Play
+
+- In an ocean biome, run /spongebob mod. The plugin supplies a temporary air helmet. If you already wear a helmet, the chainmail air helmet goes in an empty inventory slot; drag it into the helmet slot before Sandy's airlock.
+- Swim in your camera direction; sprint to dash, sneak to descend. Movement is a server-side velocity assist, not a replacement client animation. Swim up/down inside flooded buildings to access upper floors.
+- You breathe underwater without equipment; in the dry dome you must wear the issued helmet. Right-click its blue airlock panel to enter/exit. Removing it ejects you to water.
+- Right-click each of six supply chests once per visit to obtain temporary weapons/food. They are individual claims, not shared chest inventories. The action bar shows cache count, location, day/night and visit time.
+- Evil Squidward emerges near his home at night. 15 hearts of health, 2 hearts per attack by default, capped territory; defeating him protects the area until the next night.
+- Leave after the next dawn via /spongebob leave. The visit ends automatically after three Minecraft days; /spongebob emergency always works. Reentry opens the following in-game day. Temporary equipment is removed on exit, not your original inventory.
+- Dying in the city respawns you at the pineapple without losing inventory. Sessions and claims persist on restart/reconnect. The city has a 220-block world border, no natural mobs, no PvP, and block/flow protections.
+
+## Map
+
+Coordinates (x,z), seabed Y40. All six builds face south.
+
+| Site | Center | Features |
+|---|---|---|
+| Patrick's rock | -40,-35 | brown rounded rock, gold antenna, excavated sand furniture room |
+| Squidward | 0,-35 | tall cyan Moai, eye portholes, nose, ears, lounge, bedroom, gallery & music stand |
+| Pineapple | 40,-35 | orange crosshatch, green crown, blue hatch, exhaust pipe, living room, kitchen, bedroom/library |
+| Krusty Krab | -44,36 | wooden arch, flag bunting, clam sign, red tables, boat register, kitchen |
+| Chum Bucket | 0,36 | tapered steel pail, curved handle, red block lettering, diner counter and Karen-style lab |
+| Sandy | 66,36 | sealed glass hemisphere, blue airlock, oak, picnic table, exercise wheel, workbench |
+
+Original procedural voxel interpretations, not exact replicas. Reference artwork: [pineapple](https://spongebob.fandom.com/wiki/SpongeBob_SquarePants%27_house), [Patrick](https://80.lv/articles/awesome-spongebob-fan-art-by-max-degtyarev), [Squidward](https://spongebob.fandom.com/wiki/122_Conch_Street), [Krusty Krab](https://wallpaperaccess.com/full/2171227.jpg), [Chum Bucket exterior](https://www.thesbcommunity.com/captures/gallery.php?limit=60&page=1&prod=061a), [laboratory](https://thesbcommunity.com/captures/gallery.php?limit=60&page=1&prod=163b), [Treedome](https://ru.wikifur.com/wiki/Сэнди_Чикс). Images are reference links only.
+
+## Test checklist (not yet live-tested)
+
+1. Build on Java 21. Install on a disposable server with a fresh city world. Join with both native Java and Eaglercraft clients. Verify movement, air, chunks and visibility.
+2. Swim through every entrance and upper floor; verify chests and recognizable silhouettes. Check airlock with and without chainmail air helmet and inspect dry dome after restart.
+3. Two players claim the same cache independently; full inventory denies without consuming claim. Attempt dropping, crafting, placing and storing temporary items.
+4. Set city time to 14000; approach the Moai, verify pursuit/damage, kill with a cache weapon. Verify no respawn until following night and no chase outside territory.
+5. Try early leave, emergency exit, dawn leave, three-day expiry, reentry cooldown, death and reconnect. Verify original items and return location.
+6. Observe TPS with 20 players and adjust movement speed or view distance as needed. Do not assume browser-client prediction or visual fidelity is verified by a Maven build.
+
+Design decisions: the brief's 15-heart value is boss health rather than one-hit damage; generated dedicated world is larger than its 100×100 sketch; vanilla sounds replace proprietary dialogue/clarinet recordings. The ocean-entry gate is configurable. Future versions can add additional locations, quests, authorized custom sound packs and more detailed models.
