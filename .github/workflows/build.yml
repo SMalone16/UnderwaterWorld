@@ -1,5 +1,11 @@
 name: Build plugin
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['dist/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -18,3 +24,45 @@ jobs:
           name: UnderwaterWorld
           path: target/UnderwaterWorld-*.jar
           if-no-files-found: error
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: underwaterworld-publish-main
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/download-artifact@v4
+        with:
+          name: UnderwaterWorld
+          path: build-output
+      - name: Publish verified Paper JAR
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin main
+          if [ "$(git rev-parse origin/main)" != "$GITHUB_SHA" ]; then
+            echo "A newer main commit exists; skipping stale publication."
+            exit 0
+          fi
+          shopt -s nullglob
+          jars=(build-output/UnderwaterWorld-*.jar)
+          if [ "${#jars[@]}" -ne 1 ]; then
+            echo "Expected exactly one compiled plugin JAR."
+            exit 1
+          fi
+          jar tf "${jars[0]}" | grep -Fx 'plugin.yml'
+          mkdir -p dist
+          cp "${jars[0]}" dist/UnderwaterWorld.jar
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add dist/UnderwaterWorld.jar
+          if ! git diff --cached --quiet; then
+            git commit -m "Publish UnderwaterWorld classroom JAR"
+            git push origin HEAD:main
+          fi
