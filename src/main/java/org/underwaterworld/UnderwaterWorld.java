@@ -32,6 +32,10 @@ public final class UnderwaterWorld extends JavaPlugin implements Listener, Comma
     private Squid boss;
     private long defeatedDay = Long.MIN_VALUE;
     private int cycle;
+    private boolean standalone;
+    private final Set<UUID> standaloneArrivals = new HashSet<>();
+    // Infrastructure remains enabled even when only one classroom project is selected.
+    private static final Set<String> CORE_PLUGINS = Set.of("viaversion", "viabackwards", "viarewind", "tuffxplus", "tuffx+");
     @Override public void onEnable(){
         saveDefaultConfig();
         temporary=new NamespacedKey(this,"visit_item");
@@ -58,9 +62,21 @@ public final class UnderwaterWorld extends JavaPlugin implements Listener, Comma
         Objects.requireNonNull(getCommand("spongebob")).setExecutor(this);
         Bukkit.getPluginManager().registerEvents(this,this);
         Bukkit.getScheduler().runTaskTimer(this,this::tick,5,5);
-        for(Player p:Bukkit.getOnlinePlayers())reconcile(p);
+        // Defer until every Paper plugin has had a chance to enable.
+        Bukkit.getScheduler().runTask(this,this::initializeSpawnMode);
     }
     @Override public void onDisable(){if(boss!=null)boss.remove();saveConfig();}
+    private void initializeSpawnMode(){
+        standalone=Arrays.stream(Bukkit.getPluginManager().getPlugins())
+            .filter(p->p!=this&&p.isEnabled())
+            .allMatch(p->CORE_PLUGINS.contains(p.getName().toLowerCase(Locale.ROOT)));
+        getLogger().info(standalone?"Standalone mode: players start in Bikini Bottom.":"Shared mode: normal ocean-entry rules apply.");
+        for(Player p:Bukkit.getOnlinePlayers())arrive(p);
+    }
+    private void arrive(Player p){
+        reconcile(p);
+        if(standalone&&standaloneArrivals.add(p.getUniqueId())&&!active(p)&&!here(p))enter(p,true);
+    }
     private String session(Player p){return "sessions."+p.getUniqueId();}
     private boolean active(Player p){return getConfig().contains(session(p)+".entered");}
     private boolean here(Player p){return city!=null&&p.getWorld().equals(city);}
@@ -104,32 +120,35 @@ public final class UnderwaterWorld extends JavaPlugin implements Listener, Comma
         if(ms-lastCommand.getOrDefault(p.getUniqueId(),0L)<3000){message(p,"Please wait three seconds.");return true;}
         lastCommand.put(p.getUniqueId(),ms);
         if(sub.equals("mod")||sub.equals("join")){
-            if(active(p)||here(p)){message(p,"You are already visiting.");return true;}
-            if(p.getGameMode()!=GameMode.SURVIVAL&&p.getGameMode()!=GameMode.ADVENTURE){message(p,"Enter in survival or adventure mode.");return true;}
-            if(day()<getConfig().getLong("cooldowns."+p.getUniqueId(),Long.MIN_VALUE)){message(p,"Return on the next Minecraft day.");return true;}
-            if(getConfig().getBoolean("require-ocean-entry",true)&&!p.getLocation().getBlock().getBiome().getKey().getKey().contains("ocean")){
-                message(p,"Find an ocean biome before entering Bikini Bottom.");return true;
-            }
-            if(p.getInventory().getHelmet()!=null&&!p.getInventory().getHelmet().getType().isAir()&&p.getInventory().firstEmpty()<0){message(p,"Make an inventory slot available for your diving helmet.");return true;}
-            p.closeInventory();
-            String s=session(p);
-            getConfig().set(s+".return",p.getLocation());
-            getConfig().set(s+".entered",now());
-            getConfig().set(s+".claims",new ArrayList<String>());saveConfig();
-            if(!teleport(p,spawn())){getConfig().set(s,null);saveConfig();message(p,"Entry failed.");return true;}
-            ItemStack h=item(Material.CHAINMAIL_HELMET,1,"Sandy's Air Helmet",true);
-            if(p.getInventory().getHelmet()==null||p.getInventory().getHelmet().getType().isAir())p.getInventory().setHelmet(h);
-            else p.getInventory().addItem(h);
-            p.setRemainingAir(p.getMaximumAir());
-            title(p,"BIKINI BOTTOM","I'm ready! Explore by day. Watch for Squidward at night.");
-            p.playSound(p.getLocation(),Sound.BLOCK_NOTE_BLOCK_PLING,1,1.5f);
-            message(p,"Swim toward your view, sprint to dash, sneak to descend. Right-click supply chests and Sandy's airlock. Wear the air helmet inside the dome.");
+            enter(p,false);
         }else if(sub.equals("leave")||sub.equals("exit")){
             if(!active(p)){message(p,"You are not visiting.");return true;}
             if(day()<=Math.floorDiv(getConfig().getLong(session(p)+".entered"),24000)){message(p,"The surface gate opens at the next sunrise. /spongebob emergency is always available.");return true;}
             leave(p,"Returned to the surface");
         }else message(p,"Use /spongebob help.");
         return true;
+    }
+    private void enter(Player p,boolean automatic){
+        if(active(p)||here(p)){message(p,"You are already visiting.");return;}
+        if(p.getGameMode()!=GameMode.SURVIVAL&&p.getGameMode()!=GameMode.ADVENTURE){message(p,"Enter in survival or adventure mode.");return;}
+        if(!automatic&&day()<getConfig().getLong("cooldowns."+p.getUniqueId(),Long.MIN_VALUE)){message(p,"Return on the next Minecraft day.");return;}
+        if(!standalone&&getConfig().getBoolean("require-ocean-entry",true)&&!p.getLocation().getBlock().getBiome().getKey().getKey().contains("ocean")){
+            message(p,"Find an ocean biome before entering Bikini Bottom.");return;
+        }
+        if(p.getInventory().getHelmet()!=null&&!p.getInventory().getHelmet().getType().isAir()&&p.getInventory().firstEmpty()<0){message(p,"Make an inventory slot available for your diving helmet.");return;}
+        p.closeInventory();
+        String s=session(p);
+        getConfig().set(s+".return",p.getLocation());
+        getConfig().set(s+".entered",now());
+        getConfig().set(s+".claims",new ArrayList<String>());saveConfig();
+        if(!teleport(p,spawn())){getConfig().set(s,null);saveConfig();message(p,"Entry failed.");return;}
+        ItemStack h=item(Material.CHAINMAIL_HELMET,1,"Sandy's Air Helmet",true);
+        if(p.getInventory().getHelmet()==null||p.getInventory().getHelmet().getType().isAir())p.getInventory().setHelmet(h);
+        else p.getInventory().addItem(h);
+        p.setRemainingAir(p.getMaximumAir());
+        title(p,"BIKINI BOTTOM","I'm ready! Explore by day. Watch for Squidward at night.");
+        p.playSound(p.getLocation(),Sound.BLOCK_NOTE_BLOCK_PLING,1,1.5f);
+        message(p,"Swim toward your view, sprint to dash, sneak to descend. Right-click supply chests and Sandy's airlock. Wear the air helmet inside the dome.");
     }
     private void leave(Player p,String reason){
         String s=session(p);
@@ -147,7 +166,7 @@ public final class UnderwaterWorld extends JavaPlugin implements Listener, Comma
         if(active(p)){if(expired(p)||!here(p))leave(p,"Visit ended");}
         else {removeVisitItems(p);if(here(p)){Location l=Bukkit.getWorlds().stream().filter(w->w!=city).findFirst().orElseThrow().getSpawnLocation();teleport(p,l);}}
     }
-    @EventHandler public void join(PlayerJoinEvent e){Bukkit.getScheduler().runTask(this,()->{if(e.getPlayer().isOnline())reconcile(e.getPlayer());});}
+    @EventHandler public void join(PlayerJoinEvent e){Bukkit.getScheduler().runTask(this,()->{if(e.getPlayer().isOnline())arrive(e.getPlayer());});}
     @EventHandler public void quit(PlayerQuitEvent e){UUID id=e.getPlayer().getUniqueId();lastCommand.remove(id);lastStroke.remove(id);lastHit.remove(id);}
     @EventHandler(priority=EventPriority.HIGHEST,ignoreCancelled=true)
     public void teleportGuard(PlayerTeleportEvent e){

@@ -8,6 +8,8 @@ Run `mvn clean verify` with Java 21, or use the Build plugin GitHub Actions arti
 
 ## Play
 
+**Standalone classroom mode:** If UnderwaterWorld is the only enabled gameplay plugin, each survival/adventure player automatically enters the generated ocean world beside SpongeBob's pineapple on their first join of that server launch (including returning players). ViaVersion, ViaBackwards, ViaRewind and TuffXPlus/TuffX+ are compatibility plugins and do not count. No ocean search or command is needed. The normal helmet, inventory safety, visit duration, death respawn and exit rules still apply. Leaving or reconnecting during the same launch does not automatically start another visit; a new launch can start a new visit without the previous entry cooldown. If the helmet slot and inventory are both full, free a slot and use `/spongebob mod` (no ocean required in standalone mode). The main world's spawn is never changed. With any other enabled non-core plugin, the existing ocean-entry behavior remains in effect.
+
 - In an ocean biome, run /spongebob mod. The plugin supplies a temporary air helmet. If you already wear a helmet, the chainmail air helmet goes in an empty inventory slot; drag it into the helmet slot before Sandy's airlock.
 - Swim in your camera direction; sprint to dash, sneak to descend. Movement is a server-side velocity assist, not a replacement client animation. Swim up/down inside flooded buildings to access upper floors.
 - You breathe underwater without equipment; in the dry dome you must wear the issued helmet. Right-click its blue airlock panel to enter/exit. Removing it ejects you to water.
@@ -33,7 +35,7 @@ Original procedural voxel interpretations, not exact replicas. Reference artwork
 
 ## Test checklist (not yet live-tested)
 
-1. Build on Java 21. Install on a disposable server with a fresh city world. Join with both native Java and Eaglercraft clients. Verify movement, air, chunks and visibility.
+1. Build on Java 21. Install on a disposable server with a fresh city world. Join with both native Java and Eaglercraft clients. Verify movement, air, chunks and visibility. With only UnderwaterWorld and core compatibility plugins enabled, first join starts an initialized visit at the pineapple; reconnect does not duplicate equipment or reset claims. Exit and reconnect in the same launch to verify no forced reentry. Repeat with another classroom plugin enabled to verify the normal spawn and ocean gate.
 2. Swim through every entrance and upper floor; verify chests and recognizable silhouettes. Check airlock with and without chainmail air helmet and inspect dry dome after restart.
 3. Two players claim the same cache independently; full inventory denies without consuming claim. Attempt dropping, crafting, placing and storing temporary items.
 4. Set city time to 14000; approach the Moai, verify pursuit/damage, kill with a cache weapon. Verify no respawn until following night and no chase outside territory.
