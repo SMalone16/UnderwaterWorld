@@ -10,3 +10,7 @@ fish-speed: 0.32
 bright-water: true
 jellyfishing:
   enabled: true
+# Seconds between successive nightfalls at 20 TPS.
+night-cycle-seconds: 150
+# Permanent sea lanterns on exposed seabed; safe for existing cities.
+seabed-lanterns: true

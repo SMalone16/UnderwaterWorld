@@ -31,6 +31,10 @@ public final class UnderwaterWorld extends JavaPlugin implements Listener, Comma
     private final Map<UUID,Long> lastHit = new HashMap<>();
     private Squid boss;
     private Jellyfishing jelly;
+    private SeabedLighting lighting;
+    private double fishSpeed;
+    private int cycleSeconds;
+    private double clockRemainder;
     private long defeatedDay = Long.MIN_VALUE;
     private int cycle;
     private boolean standalone;
@@ -55,6 +59,8 @@ public final class UnderwaterWorld extends JavaPlugin implements Listener, Comma
         city.setGameRule(GameRule.DO_FIRE_TICK,false);
         city.setGameRule(GameRule.DO_WEATHER_CYCLE,false);
         city.setGameRule(GameRule.DO_DAYLIGHT_CYCLE,true);
+        cycleSeconds=Math.max(60,Math.min(1200,getConfig().getInt("night-cycle-seconds",150)));
+        fishSpeed=Math.max(.1,Math.min(.55,getConfig().getDouble("fish-speed",.32)));
         city.setGameRule(GameRule.KEEP_INVENTORY,true);
         city.setGameRule(GameRule.DO_MOB_LOOT,false);
         city.setStorm(false);city.setThundering(false);
@@ -64,11 +70,13 @@ public final class UnderwaterWorld extends JavaPlugin implements Listener, Comma
         Bukkit.getPluginManager().registerEvents(this,this);
         jelly=new Jellyfishing(this,city,this::active);
         Bukkit.getPluginManager().registerEvents(jelly,this);
+        lighting=new SeabedLighting(this,city);
+        Bukkit.getPluginManager().registerEvents(lighting,this);
         Bukkit.getScheduler().runTaskTimer(this,this::tick,5,5);
         // Defer until every Paper plugin has had a chance to enable.
         Bukkit.getScheduler().runTask(this,this::initializeSpawnMode);
     }
-    @Override public void onDisable(){if(jelly!=null)jelly.close();if(boss!=null)boss.remove();saveConfig();}
+    @Override public void onDisable(){if(lighting!=null)lighting.close();if(jelly!=null)jelly.close();if(boss!=null)boss.remove();saveConfig();}
     private void initializeSpawnMode(){
         standalone=Arrays.stream(Bukkit.getPluginManager().getPlugins())
             .filter(p->p!=this&&p.isEnabled())
@@ -151,7 +159,7 @@ public final class UnderwaterWorld extends JavaPlugin implements Listener, Comma
         p.setRemainingAir(p.getMaximumAir());
         title(p,"BIKINI BOTTOM","I'm ready! Explore by day. Watch for Squidward at night.");
         p.playSound(p.getLocation(),Sound.BLOCK_NOTE_BLOCK_PLING,1,1.5f);
-        message(p,"Swim toward your view, sprint to dash, sneak to descend. Right-click supply chests and Sandy's airlock. Find jellyfishing nets outside the pineapple or Patrick's rock. Wear the air helmet inside the dome.");
+        message(p,"Swim toward your view, sprint to dash, sneak to descend. Right-click supply chests and Sandy's airlock. Find jellyfishing nets outside the pineapple or Patrick's rock. Sell catches and upgrade nets at the Krusty Krab. Wear the air helmet inside the dome.");
     }
     private void leave(Player p,String reason){
         String s=session(p);
@@ -165,7 +173,7 @@ public final class UnderwaterWorld extends JavaPlugin implements Listener, Comma
         getConfig().set("cooldowns."+p.getUniqueId(),day()+Math.max(1,getConfig().getInt("reentry-days",1)));
         saveConfig();title(p,reason,"Come back another Minecraft day.");
     }
-    private boolean expired(Player p){return now()-getConfig().getLong(session(p)+".entered")>=24000L*Math.max(1,getConfig().getInt("max-visits-days",3));}
+    private boolean expired(Player p){return !standalone&&now()-getConfig().getLong(session(p)+".entered")>=24000L*Math.max(1,getConfig().getInt("max-visits-days",3));}
     private void reconcile(Player p){
         if(active(p)){if(expired(p)||!here(p))leave(p,"Visit ended");}
         else {removeVisitItems(p);if(here(p)){Location l=Bukkit.getWorlds().stream().filter(w->w!=city).findFirst().orElseThrow().getSpawnLocation();teleport(p,l);}}
@@ -186,29 +194,37 @@ public final class UnderwaterWorld extends JavaPlugin implements Listener, Comma
         if(!Set.of("/spongebob","/bikinibottom","/underwaterworld:spongebob","/underwaterworld:bikinibottom").contains(cmd)){e.setCancelled(true);message(e.getPlayer(),"Use /spongebob leave or emergency during your visit.");}
     }
     @EventHandler(ignoreCancelled=true) public void move(PlayerMoveEvent e){
-        Player p=e.getPlayer();if(!here(p)||!active(p)||e instanceof PlayerTeleportEvent)return;
+        Player p=e.getPlayer();if(!here(p)||e instanceof PlayerTeleportEvent)return;
         Location from=e.getFrom(),to=e.getTo();if(to==null)return;
-        if(dome(to)&&!equipped(p)){
+        // Pure look packets and tiny steps need no velocity work. Keep boundary
+        // protection independent of the movement-assist rate limit.
+        double dx=to.getX()-from.getX(),dz=to.getZ()-from.getZ();
+        if(dx==0&&dz==0&&to.getY()==from.getY())return;
+        boolean inDome=dome(to);
+        if(inDome&&!equipped(p)){
             if(!dome(from)){e.setTo(from);action(p,"AIRLOCK • Equip Sandy's air helmet!",NamedTextColor.RED);}
             return;
         }
         if(to.getY()>SEA-1){e.setTo(from);return;}
-        if(dome(to)||!isWater(to)||!isWater(p.getEyeLocation()))return;
-        Vector delta=to.toVector().subtract(from.toVector());double horizontal=Math.hypot(delta.getX(),delta.getZ());
-        if(horizontal<.025||horizontal>.9)return;
-        long t=System.currentTimeMillis();UUID id=p.getUniqueId();
-        if(t-lastStroke.getOrDefault(id,0L)<100)return;
+        double horizontalSq=dx*dx+dz*dz;
+        if(inDome||horizontalSq<.000625||horizontalSq>.81)return;
+        long t=System.nanoTime();UUID id=p.getUniqueId();
+        Long last=lastStroke.get(id);
+        if(last!=null&&t-last<200_000_000L)return;
         lastStroke.put(id,t);
+        if(!active(p)||!isWater(to)||!isWater(p.getEyeLocation()))return;
         Vector view=to.getDirection(), flat=new Vector(view.getX(),0,view.getZ());
         if(flat.lengthSquared()<.0001)return;
-        flat.normalize();Vector movement=new Vector(delta.getX(),0,delta.getZ()).normalize();
+        flat.normalize();Vector movement=new Vector(dx,0,dz).multiply(1/Math.sqrt(horizontalSq));
         double forward=movement.dot(flat);
         // Preserve strafing/backwards movement; forward thrust follows vertical camera pitch.
-        double speed=Math.max(.1,Math.min(.55,getConfig().getDouble("fish-speed",.32)))*(p.isSprinting()?1.5:1);
+        double speed=fishSpeed*(p.isSprinting()?1.5:1);
         Vector v=movement.multiply(speed);
         v.setY(p.isSneaking()?-.23:Math.max(-.32,Math.min(.32,view.getY()*speed*Math.max(0,forward))));
         if(!Double.isFinite(v.lengthSquared()))return;
-        p.setVelocity(p.getVelocity().multiply(.25).add(v.multiply(.75)));
+        Vector current=p.getVelocity();
+        Vector next=current.clone().multiply(.25).add(v.multiply(.75));
+        if(next.distanceSquared(current)>.0036)p.setVelocity(next);
     }
     @EventHandler public void interact(PlayerInteractEvent e){
         Player p=e.getPlayer();if(!here(p)||!active(p)||e.getHand()!=EquipmentSlot.HAND)return;
@@ -287,6 +303,14 @@ public final class UnderwaterWorld extends JavaPlugin implements Listener, Comma
     private void tick(){
         if(city==null)return;
         cycle++;
+        // Let the vanilla clock run normally between updates and add only the
+        // missing ticks once per second. Never change the overworld clock.
+        if(cycle%4==0){
+            clockRemainder+=24000.0/cycleSeconds-20;
+            long extra=(long)clockRemainder;clockRemainder-=extra;
+            if(extra>0)city.setFullTime(city.getFullTime()+extra);
+        }
+        if(lighting!=null)lighting.tick();
         for(Player p:city.getPlayers()){
             if(!active(p)){reconcile(p);continue;}
             if(expired(p)){leave(p,"Three-day visit complete");continue;}
@@ -298,7 +322,9 @@ public final class UnderwaterWorld extends JavaPlugin implements Listener, Comma
                 long remaining=Math.max(0,24000L*Math.max(1,getConfig().getInt("max-visits-days",3))-(now()-getConfig().getLong(session(p)+".entered")));
                 int caches=getConfig().getStringList(session(p)+".claims").size();
                 String place=place(p.getLocation());
-                action(p,place+"  |  "+(night()?"NIGHT - Beware Squidward":"DAY")+"  |  Caches "+caches+"/"+generator.loot().size()+"  |  "+(remaining/20)+"s left",night()?NamedTextColor.RED:NamedTextColor.AQUA);
+                String time=standalone?"": " | "+(long)Math.ceil(remaining*cycleSeconds/24000.0)+"s left";
+                String wallet=jelly==null?"":" | "+jelly.walletText(p);
+                action(p,place+" | "+(night()?"NIGHT - Beware Squidward":"DAY")+" | Caches "+caches+"/"+generator.loot().size()+wallet+time,night()?NamedTextColor.RED:NamedTextColor.AQUA);
             }
         }
         updateBoss();

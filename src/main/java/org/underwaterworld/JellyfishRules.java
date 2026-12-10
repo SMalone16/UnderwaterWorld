@@ -15,4 +15,13 @@ final class JellyfishRules {
     static double catchChance(double pounds) {
         return Math.max(0.08, Math.min(0.75, 0.78 / (1 + pounds / 8)));
     }
+    static int salePrice(double pounds){return Math.max(3,(int)Math.round(pounds*5));}
+    static int upgradeCost(int level){return new int[]{75,200,450}[level];}
+    static String netName(int level){return new String[]{"Basic","Reinforced","Pro","Golden"}[level];}
+    static int range(int level){return 14+2*level;}
+    static long castCooldown(int level){return 2_000_000_000L-200_000_000L*level;}
+    static double catchChance(double pounds,int level){
+        double multiplier=new double[]{1,1.15,1.35,1.6}[level];
+        return Math.min(.85,catchChance(pounds)*multiplier);
+    }
 }

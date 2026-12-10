@@ -31,4 +31,16 @@ public class JellyfishRulesTest {
             previous=chance;
         }
     }
+    @Test public void economyProgressionIsMonotonic(){
+        assertEquals(3,JellyfishRules.salePrice(.5));
+        assertEquals(50,JellyfishRules.salePrice(10));
+        assertEquals(218,JellyfishRules.salePrice(43.5));
+        for(int level=1;level<=3;level++){
+            assertTrue(JellyfishRules.range(level)>JellyfishRules.range(level-1));
+            assertTrue(JellyfishRules.castCooldown(level)<JellyfishRules.castCooldown(level-1));
+            assertTrue(JellyfishRules.catchChance(30,level)>JellyfishRules.catchChance(30,level-1));
+            assertTrue(JellyfishRules.catchChance(43.5,level)<JellyfishRules.catchChance(2,level));
+            assertTrue(JellyfishRules.catchChance(.5,level)<=.85);
+        }
+    }
 }

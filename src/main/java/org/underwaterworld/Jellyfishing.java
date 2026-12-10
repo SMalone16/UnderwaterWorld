@@ -8,6 +8,15 @@ import org.bukkit.block.Block;
 import org.bukkit.block.data.Waterlogged;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Squid;
+import org.bukkit.entity.Entity;
+import org.bukkit.entity.ArmorStand;
+import org.bukkit.damage.DamageSource;
+import org.bukkit.damage.DamageType;
+import org.bukkit.inventory.meta.LeatherArmorMeta;
+import org.bukkit.event.player.PlayerArmorStandManipulateEvent;
+import org.bukkit.event.entity.EntityDamageEvent;
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
+import org.bukkit.util.RayTraceResult;
 import org.bukkit.event.*;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.player.PlayerFishEvent;
@@ -30,14 +39,17 @@ import static org.underwaterworld.CityGenerator.*;
 /** All world access is on the server thread; no chunk loads during spawning or casting. */
 final class Jellyfishing implements Listener {
     private static final int CAP=36, LOCAL_CAP=4;
-    private static final double RANGE=14, AIM=Math.cos(Math.toRadians(17));
+    private static final double AIM=Math.cos(Math.toRadians(17));
     private static final int[][] CHESTS={{45,FLOOR+1,-22},{-45,FLOOR+1,-22}};
     private static final Particle.DustOptions PINK=new Particle.DustOptions(Color.fromRGB(255,75,190),1.2f);
     private static final String RECORDS="state.jellyfish-records";
     private final JavaPlugin plugin;
     private final World world;
     private final Predicate<Player> active;
-    private final NamespacedKey netTag, temporary;
+    private final NamespacedKey netTag, temporary, catchTag, bossTag;
+    private final Map<UUID,Long> lastThrow=new HashMap<>(), lastStung=new HashMap<>(), lastShop=new HashMap<>();
+    private ArmorStand krabs;
+    private static final int[] SELL={-49,FLOOR+2,39}, UPGRADE={-47,FLOOR+2,39};
     private final Map<UUID,Jelly> shoal=new LinkedHashMap<>();
     private final Map<UUID,Long> lastCast=new HashMap<>();
     private final Set<UUID> lit=new HashSet<>();
@@ -55,6 +67,7 @@ final class Jellyfishing implements Listener {
         this.plugin=plugin;this.world=world;this.active=active;
         netTag=new NamespacedKey(plugin,"jelly_net");
         temporary=new NamespacedKey(plugin,"visit_item");
+        catchTag=new NamespacedKey(plugin,"jelly_weight");bossTag=new NamespacedKey(plugin,"evil_squidward");
         board=Objects.requireNonNull(Bukkit.getScoreboardManager()).getNewScoreboard();
         objective=board.registerNewObjective("jellyfish",Criteria.DUMMY,
                 Component.text("JELLYFISH JAM!",NamedTextColor.LIGHT_PURPLE));
@@ -65,7 +78,11 @@ final class Jellyfishing implements Listener {
                 records.add(new Catch(name,n.doubleValue()));
         }
         trimRecords();refreshBoard();
-        if(enabled()) for(int[] pos:CHESTS) installChest(pos);
+        if(enabled()) {
+            for(int[] pos:CHESTS) installChest(pos);
+            installChest(SELL);installChest(UPGRADE);
+            createShopkeeper();
+        }
     }
 
     private boolean enabled(){return plugin.getConfig().getBoolean("jellyfishing.enabled",true);}
@@ -82,6 +99,136 @@ final class Jellyfishing implements Listener {
         }else if(b.getType()!=Material.CHEST){
             plugin.getLogger().warning("Jellyfishing chest obstructed at "+Arrays.toString(pos)+"; leaving existing block intact.");
         }
+    }
+    private void createShopkeeper(){
+        Location at=new Location(world,-47.9,FLOOR+2,37.5,0,0);
+        krabs=world.spawn(at,ArmorStand.class,s->{
+            s.setGravity(false);s.setInvulnerable(true);s.setPersistent(false);s.setArms(true);
+            s.setBasePlate(false);s.customName(Component.text("Mr. Krabs - Jellyfish Shop",NamedTextColor.GOLD));
+            s.setCustomNameVisible(true);
+            s.getEquipment().setHelmet(redArmor(Material.LEATHER_HELMET));
+            s.getEquipment().setChestplate(redArmor(Material.LEATHER_CHESTPLATE));
+            s.getEquipment().setLeggings(new ItemStack(Material.CHAINMAIL_LEGGINGS));
+            s.getEquipment().setBoots(redArmor(Material.LEATHER_BOOTS));
+            for(EquipmentSlot slot:List.of(EquipmentSlot.HAND,EquipmentSlot.OFF_HAND,EquipmentSlot.HEAD,EquipmentSlot.CHEST,EquipmentSlot.LEGS,EquipmentSlot.FEET)){
+                s.addEquipmentLock(slot,ArmorStand.LockType.ADDING_OR_CHANGING);
+                s.addEquipmentLock(slot,ArmorStand.LockType.REMOVING_OR_CHANGING);
+            }
+        });
+    }
+    private ItemStack redArmor(Material material){
+        ItemStack stack=new ItemStack(material);LeatherArmorMeta meta=(LeatherArmorMeta)stack.getItemMeta();
+        meta.setColor(Color.RED);stack.setItemMeta(meta);return stack;
+    }
+    @EventHandler public void shopkeeperArmor(PlayerArmorStandManipulateEvent event){
+        if(krabs!=null&&event.getRightClicked().equals(krabs))event.setCancelled(true);
+    }
+    private String account(Player p){return "state.jelly-economy."+p.getUniqueId();}
+    private int tier(Player p){return Math.max(0,Math.min(3,plugin.getConfig().getInt(account(p)+".tier")));}
+    private long balance(Player p){return Math.max(0,plugin.getConfig().getLong(account(p)+".moneys"));}
+    String walletText(Player p){return balance(p)+" Moneys | Net "+JellyfishRules.netName(tier(p));}
+    private ItemStack makeNet(Player p){
+        ItemStack stack=visitItem(Material.FISHING_ROD,"Jellyfishing Net - "+JellyfishRules.netName(tier(p)),true);
+        var meta=stack.getItemMeta();int level=tier(p);
+        meta.lore(List.of(Component.text("Aim at a jellyfish and right-click.",NamedTextColor.AQUA),
+                Component.text("Range: "+JellyfishRules.range(level)+" blocks",NamedTextColor.YELLOW),
+                Component.text("Sell catches at the Krusty Krab to upgrade.",NamedTextColor.GOLD)));
+        stack.setItemMeta(meta);return stack;
+    }
+    private ItemStack catchItem(double pounds){
+        ItemStack stack=visitItem(Material.SNOWBALL,"Jellyfish - "+weight(pounds),false);
+        var meta=stack.getItemMeta();meta.getPersistentDataContainer().set(catchTag,PersistentDataType.DOUBLE,pounds);
+        meta.lore(List.of(Component.text("Right-click to throw, or sell to Mr. Krabs.",NamedTextColor.AQUA),
+                Component.text("Worth "+JellyfishRules.salePrice(pounds)+" Moneys",NamedTextColor.GOLD)));
+        stack.setItemMeta(meta);return stack;
+    }
+    private double caughtWeight(ItemStack stack){
+        if(stack==null||!stack.hasItemMeta())return 0;
+        var meta=stack.getItemMeta();var data=meta.getPersistentDataContainer();
+        if(!data.has(temporary,PersistentDataType.BYTE))return 0;
+        Double pounds=data.get(catchTag,PersistentDataType.DOUBLE);
+        // Support authentic tagged pink-dye catches from the previous build.
+        if(pounds==null&&stack.getType()==Material.PINK_DYE&&meta.hasDisplayName()){
+            String name=PlainTextComponentSerializer.plainText().serialize(meta.displayName());
+            if(name.matches("Jellyfish - [0-9]{1,2}\\.[0-9] lb"))
+                pounds=Double.parseDouble(name.substring(12,name.length()-3));
+        }
+        return pounds!=null&&Double.isFinite(pounds)&&pounds>=.5&&pounds<=43.5?pounds:0;
+    }
+    private boolean at(Block block,int[] pos){
+        return block!=null&&block.getType()==Material.CHEST&&block.getX()==pos[0]&&block.getY()==pos[1]&&block.getZ()==pos[2];
+    }
+    private boolean cooldown(Map<UUID,Long> map,Player p,long nanos){
+        long now=System.nanoTime();Long previous=map.get(p.getUniqueId());
+        if(previous!=null&&now-previous<nanos)return false;
+        map.put(p.getUniqueId(),now);return true;
+    }
+    private void shopHelp(Player p){
+        p.sendMessage(Component.text("MR. KRABS: Sell a held jellyfish at the left chest, or sneak-click to sell all. Right chest upgrades your net. "+walletText(p),NamedTextColor.GOLD));
+    }
+    private void sell(Player p){
+        if(!cooldown(lastShop,p,400_000_000L))return;
+        var inv=p.getInventory();long total=0;int count=0;
+        if(p.isSneaking()){
+            for(int slot=0;slot<36;slot++){
+                ItemStack stack=inv.getItem(slot);double pounds=caughtWeight(stack);
+                if(pounds<=0)continue;
+                total+=(long)JellyfishRules.salePrice(pounds)*stack.getAmount();count+=stack.getAmount();inv.setItem(slot,null);
+            }
+        }else{
+            ItemStack stack=inv.getItemInMainHand();double pounds=caughtWeight(stack);
+            if(pounds>0){total=JellyfishRules.salePrice(pounds);count=1;consumeHeld(p);}
+        }
+        if(count==0){shopHelp(p);return;}
+        long newBalance=balance(p)+total;plugin.getConfig().set(account(p)+".moneys",newBalance);plugin.saveConfig();
+        p.sendMessage(Component.text("Mr. Krabs: Sold "+count+" jellyfish for "+total+" Moneys! Balance: "+newBalance,NamedTextColor.GOLD));
+        p.playSound(p.getLocation(),Sound.ENTITY_EXPERIENCE_ORB_PICKUP,1,1.3f);
+    }
+    private void upgrade(Player p){
+        if(!cooldown(lastShop,p,400_000_000L))return;
+        int level=tier(p);
+        if(level>=3){action(p,"Your Golden Net is fully upgraded!",NamedTextColor.GOLD);return;}
+        int cost=JellyfishRules.upgradeCost(level);
+        if(!p.isSneaking()){
+            p.sendMessage(Component.text("Next net: "+JellyfishRules.netName(level+1)+" - "+cost+" Moneys. Sneak + right-click this chest to buy. "+walletText(p),NamedTextColor.GOLD));return;
+        }
+        if(balance(p)<cost){action(p,"Need "+cost+" Moneys for the next net.",NamedTextColor.RED);return;}
+        plugin.getConfig().set(account(p)+".moneys",balance(p)-cost);
+        plugin.getConfig().set(account(p)+".tier",level+1);plugin.saveConfig();
+        var inv=p.getInventory();for(int slot=0;slot<inv.getSize();slot++)if(net(inv.getItem(slot)))inv.setItem(slot,makeNet(p));
+        p.showTitle(Title.title(Component.text("NET UPGRADED!",NamedTextColor.GOLD),Component.text(JellyfishRules.netName(level+1)+" - "+walletText(p),NamedTextColor.AQUA)));
+        p.playSound(p.getLocation(),Sound.ENTITY_PLAYER_LEVELUP,1,1.4f);
+    }
+    private void consumeHeld(Player p){
+        ItemStack stack=p.getInventory().getItemInMainHand();
+        if(stack.getAmount()<=1)p.getInventory().setItemInMainHand(new ItemStack(Material.AIR));
+        else{stack.setAmount(stack.getAmount()-1);p.getInventory().setItemInMainHand(stack);}
+    }
+    private boolean throwableTarget(Player p,Entity e){
+        return e!=p&&(e instanceof Player target&&eligible(target)||
+                e instanceof Squid squid&&squid.getPersistentDataContainer().has(bossTag,PersistentDataType.BYTE)&&!squid.isDead());
+    }
+    private void throwCatch(Player p){
+        if(!wet(p.getEyeLocation())||caughtWeight(p.getInventory().getItemInMainHand())<=0)return;
+        if(!cooldown(lastThrow,p,1_500_000_000L))return;
+        consumeHeld(p);
+        Location eye=p.getEyeLocation();Vector direction=eye.getDirection().normalize();
+        RayTraceResult hit=world.rayTrace(eye,direction,16,FluidCollisionMode.NEVER,true,.35,e->throwableTarget(p,e));
+        Location end=hit==null?eye.clone().add(direction.clone().multiply(16)):hit.getHitPosition().toLocation(world);
+        Vector path=end.toVector().subtract(eye.toVector());
+        for(int i=1;i<=10;i++)world.spawnParticle(Particle.DUST,eye.clone().add(path.clone().multiply(i/10.0)),2,.08,.08,.08,0,PINK);
+        p.playSound(p.getLocation(),Sound.ENTITY_SNOWBALL_THROW,1,.8f);
+        if(hit!=null&&hit.getHitEntity() instanceof Player target&&eligible(target)){
+            if(cooldown(lastStung,target,2_000_000_000L)){
+                // Explicit jellyfish-only PvP exception: no vanilla projectile
+                // damage, armor-bypassing magic sting, no other PvP enabled.
+                target.damage(4,DamageSource.builder(DamageType.MAGIC).build());
+                action(target,"OUCH! Jellyfish sting!",NamedTextColor.LIGHT_PURPLE);
+                action(p,"Jellyfish hit "+target.getName()+"!",NamedTextColor.GREEN);
+            }else action(p,"That player is recovering from a sting!",NamedTextColor.YELLOW);
+        }else if(hit!=null&&hit.getHitEntity() instanceof Squid squid&&throwableTarget(p,squid)){
+            squid.damage(10,p);action(p,"Direct hit on Evil Squidward!",NamedTextColor.GREEN);
+        }else action(p,"Jellyfish missed!",NamedTextColor.GRAY);
     }
     private boolean net(ItemStack stack){
         return stack!=null&&stack.getType()==Material.FISHING_ROD&&stack.hasItemMeta()
@@ -106,6 +253,8 @@ final class Jellyfishing implements Listener {
         if(!enabled()||!eligible(p)||event.getHand()!=EquipmentSlot.HAND)return false;
         if(event.getAction()!=Action.RIGHT_CLICK_AIR&&event.getAction()!=Action.RIGHT_CLICK_BLOCK)return false;
         Block b=event.getClickedBlock();
+        if(at(b,SELL)){event.setCancelled(true);sell(p);return true;}
+        if(at(b,UPGRADE)){event.setCancelled(true);upgrade(p);return true;}
         if(b!=null&&b.getType()==Material.CHEST){
             for(int[] pos:CHESTS)if(b.getX()==pos[0]&&b.getY()==pos[1]&&b.getZ()==pos[2]){
                 event.setCancelled(true);
@@ -113,11 +262,12 @@ final class Jellyfishing implements Listener {
                     action(p,"You already have a jellyfishing net!",NamedTextColor.YELLOW);return true;
                 }
                 if(p.getInventory().firstEmpty()<0){action(p,"Free an inventory slot first.",NamedTextColor.RED);return true;}
-                p.getInventory().addItem(visitItem(Material.FISHING_ROD,"Jellyfishing Net",true));
+                p.getInventory().addItem(makeNet(p));
                 p.sendMessage(Component.text("Jellyfishing! Aim at a pink jellyfish and right-click underwater. Big ones can escape!",NamedTextColor.LIGHT_PURPLE));
                 p.playSound(p.getLocation(),Sound.BLOCK_CHEST_OPEN,1,1);return true;
             }
         }
+        if(caughtWeight(p.getInventory().getItemInMainHand())>0){event.setCancelled(true);throwCatch(p);return true;}
         if(!net(p.getInventory().getItemInMainHand()))return false;
         // Let existing supply caches, airlock panels and musical blocks retain their controls.
         if(b!=null&&(b.getType().isInteractable()||b.getType()==Material.BLUE_CONCRETE))return false;
@@ -140,23 +290,25 @@ final class Jellyfishing implements Listener {
     @EventHandler(priority=EventPriority.HIGHEST,ignoreCancelled=true)
     public void interactEntity(PlayerInteractEntityEvent event){
         Player p=event.getPlayer();
-        if(!enabled()||!eligible(p)||event.getHand()!=EquipmentSlot.HAND
-                ||!net(p.getInventory().getItemInMainHand())
-                ||!shoal.containsKey(event.getRightClicked().getUniqueId()))return;
+        if(!enabled()||!eligible(p)||event.getHand()!=EquipmentSlot.HAND)return;
+        if(krabs!=null&&event.getRightClicked().equals(krabs)){event.setCancelled(true);shopHelp(p);return;}
+        if(caughtWeight(p.getInventory().getItemInMainHand())>0&&throwableTarget(p,event.getRightClicked())){
+            event.setCancelled(true);throwCatch(p);return;
+        }
+        if(!net(p.getInventory().getItemInMainHand())||!shoal.containsKey(event.getRightClicked().getUniqueId()))return;
         event.setCancelled(true);cast(p);
     }
 
     private void cast(Player p){
         if(!wet(p.getEyeLocation())){action(p,"Jellyfish live underwater!",NamedTextColor.RED);return;}
-        long now=System.nanoTime();Long last=lastCast.get(p.getUniqueId());
-        if(last!=null&&now-last<2_000_000_000L)return;
-        lastCast.put(p.getUniqueId(),now);
+        int level=tier(p);
+        if(!cooldown(lastCast,p,JellyfishRules.castCooldown(level)))return;
         Location eye=p.getEyeLocation();Vector direction=eye.getDirection().normalize();
         Jelly target=null;double best=-Double.MAX_VALUE;
         for(Jelly j:shoal.values()){
             if(!j.squid.isValid()||j.squid.isDead())continue;
             Vector offset=j.squid.getLocation().add(0,.3,0).toVector().subtract(eye.toVector());
-            double distance=offset.length();if(distance<.01||distance>RANGE)continue;
+            double distance=offset.length();if(distance<.01||distance>JellyfishRules.range(level))continue;
             double dot=offset.multiply(1/distance).dot(direction);
             if(dot<AIM||!p.hasLineOfSight(j.squid))continue;
             double score=dot-distance*.008;
@@ -169,7 +321,7 @@ final class Jellyfishing implements Listener {
         if(target==null){action(p,"Empty net! Aim at a nearby pink jellyfish.",NamedTextColor.GRAY);return;}
         Location caughtAt=target.squid.getLocation();
         shoal.remove(target.squid.getUniqueId());target.squid.remove();
-        if(ThreadLocalRandom.current().nextDouble()>=JellyfishRules.catchChance(target.weight)){
+        if(ThreadLocalRandom.current().nextDouble()>=JellyfishRules.catchChance(target.weight,level)){
             world.spawnParticle(Particle.BUBBLE,caughtAt,8,.4,.4,.4,.05);
             action(p,"It slipped through the net! ("+weight(target.weight)+")",NamedTextColor.YELLOW);
             p.playSound(p.getLocation(),Sound.ENTITY_FISHING_BOBBER_SPLASH,1,.8f);return;
@@ -179,7 +331,7 @@ final class Jellyfishing implements Listener {
         p.showTitle(Title.title(Component.text(label,NamedTextColor.LIGHT_PURPLE),
                 Component.text(weight(target.weight)+(ranked?" - Top 3!":""),NamedTextColor.GOLD)));
         p.playSound(p.getLocation(),Sound.ENTITY_PLAYER_LEVELUP,.8f,ranked?1.4f:1.8f);
-        if(!p.getInventory().addItem(visitItem(Material.PINK_DYE,"Jellyfish - "+weight(target.weight),false)).isEmpty())
+        if(!p.getInventory().addItem(catchItem(target.weight)).isEmpty())
             p.sendMessage(Component.text("Inventory full; your catch still counts on the leaderboard.",NamedTextColor.YELLOW));
         if(ranked)for(Player viewer:world.getPlayers())if(eligible(viewer)){
             viewer.sendMessage(Component.text(p.getName()+" netted a "+weight(target.weight)+" jellyfish! New top-three catch!",NamedTextColor.LIGHT_PURPLE));
@@ -232,7 +384,7 @@ final class Jellyfishing implements Listener {
         if(lit.remove(p.getUniqueId())&&ours(p.getPotionEffect(PotionEffectType.NIGHT_VISION)))p.removePotionEffect(PotionEffectType.NIGHT_VISION);
     }
     void detach(Player p){
-        lastCast.remove(p.getUniqueId());unlight(p);
+        lastCast.remove(p.getUniqueId());lastThrow.remove(p.getUniqueId());lastStung.remove(p.getUniqueId());lastShop.remove(p.getUniqueId());unlight(p);
         Scoreboard previous=priorBoards.remove(p.getUniqueId());
         if(previous!=null&&p.getScoreboard()==board)p.setScoreboard(previous);
     }
@@ -295,5 +447,6 @@ final class Jellyfishing implements Listener {
     void close(){
         for(Player p:Bukkit.getOnlinePlayers())detach(p);
         for(Jelly j:shoal.values())j.squid.remove();shoal.clear();
+        if(krabs!=null)krabs.remove();
     }
 }
