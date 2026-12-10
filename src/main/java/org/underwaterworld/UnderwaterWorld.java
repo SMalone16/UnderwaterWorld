@@ -30,6 +30,7 @@ public final class UnderwaterWorld extends JavaPlugin implements Listener, Comma
     private final Map<UUID,Long> lastStroke = new HashMap<>();
     private final Map<UUID,Long> lastHit = new HashMap<>();
     private Squid boss;
+    private Jellyfishing jelly;
     private long defeatedDay = Long.MIN_VALUE;
     private int cycle;
     private boolean standalone;
@@ -61,11 +62,13 @@ public final class UnderwaterWorld extends JavaPlugin implements Listener, Comma
         for(Squid s:city.getEntitiesByClass(Squid.class))if(tagged(s))s.remove();
         Objects.requireNonNull(getCommand("spongebob")).setExecutor(this);
         Bukkit.getPluginManager().registerEvents(this,this);
+        jelly=new Jellyfishing(this,city,this::active);
+        Bukkit.getPluginManager().registerEvents(jelly,this);
         Bukkit.getScheduler().runTaskTimer(this,this::tick,5,5);
         // Defer until every Paper plugin has had a chance to enable.
         Bukkit.getScheduler().runTask(this,this::initializeSpawnMode);
     }
-    @Override public void onDisable(){if(boss!=null)boss.remove();saveConfig();}
+    @Override public void onDisable(){if(jelly!=null)jelly.close();if(boss!=null)boss.remove();saveConfig();}
     private void initializeSpawnMode(){
         standalone=Arrays.stream(Bukkit.getPluginManager().getPlugins())
             .filter(p->p!=this&&p.isEnabled())
@@ -148,7 +151,7 @@ public final class UnderwaterWorld extends JavaPlugin implements Listener, Comma
         p.setRemainingAir(p.getMaximumAir());
         title(p,"BIKINI BOTTOM","I'm ready! Explore by day. Watch for Squidward at night.");
         p.playSound(p.getLocation(),Sound.BLOCK_NOTE_BLOCK_PLING,1,1.5f);
-        message(p,"Swim toward your view, sprint to dash, sneak to descend. Right-click supply chests and Sandy's airlock. Wear the air helmet inside the dome.");
+        message(p,"Swim toward your view, sprint to dash, sneak to descend. Right-click supply chests and Sandy's airlock. Find jellyfishing nets outside the pineapple or Patrick's rock. Wear the air helmet inside the dome.");
     }
     private void leave(Player p,String reason){
         String s=session(p);
@@ -156,6 +159,7 @@ public final class UnderwaterWorld extends JavaPlugin implements Listener, Comma
         if(back==null||back.getWorld()==null||back.getWorld()==city)back=Bukkit.getWorlds().stream().filter(w->w!=city).findFirst().orElseThrow().getSpawnLocation();
         p.closeInventory();
         if(!teleport(p,back)){message(p,"Return teleport failed; your session is still active. Try /spongebob emergency.");return;}
+        if(jelly!=null)jelly.detach(p);
         removeVisitItems(p);p.setFallDistance(0);
         getConfig().set(s,null);
         getConfig().set("cooldowns."+p.getUniqueId(),day()+Math.max(1,getConfig().getInt("reentry-days",1)));
@@ -167,7 +171,7 @@ public final class UnderwaterWorld extends JavaPlugin implements Listener, Comma
         else {removeVisitItems(p);if(here(p)){Location l=Bukkit.getWorlds().stream().filter(w->w!=city).findFirst().orElseThrow().getSpawnLocation();teleport(p,l);}}
     }
     @EventHandler public void join(PlayerJoinEvent e){Bukkit.getScheduler().runTask(this,()->{if(e.getPlayer().isOnline())arrive(e.getPlayer());});}
-    @EventHandler public void quit(PlayerQuitEvent e){UUID id=e.getPlayer().getUniqueId();lastCommand.remove(id);lastStroke.remove(id);lastHit.remove(id);}
+    @EventHandler public void quit(PlayerQuitEvent e){UUID id=e.getPlayer().getUniqueId();lastCommand.remove(id);lastStroke.remove(id);lastHit.remove(id);if(jelly!=null)jelly.detach(e.getPlayer());}
     @EventHandler(priority=EventPriority.HIGHEST,ignoreCancelled=true)
     public void teleportGuard(PlayerTeleportEvent e){
         if(authorized.contains(e.getPlayer().getUniqueId()))return;
@@ -208,6 +212,7 @@ public final class UnderwaterWorld extends JavaPlugin implements Listener, Comma
     }
     @EventHandler public void interact(PlayerInteractEvent e){
         Player p=e.getPlayer();if(!here(p)||!active(p)||e.getHand()!=EquipmentSlot.HAND)return;
+        if(jelly!=null&&jelly.interact(e))return;
         Block b=e.getClickedBlock();
         if(b==null||e.getAction()!=Action.RIGHT_CLICK_BLOCK)return;
         int x=b.getX(),y=b.getY(),z=b.getZ();
@@ -297,6 +302,7 @@ public final class UnderwaterWorld extends JavaPlugin implements Listener, Comma
             }
         }
         updateBoss();
+        if(jelly!=null)jelly.tick(boss,night());
     }
     private String place(Location l){
         if(dome(l))return "Sandy's Treedome";

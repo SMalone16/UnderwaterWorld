@@ -43,3 +43,15 @@ Original procedural voxel interpretations, not exact replicas. Reference artwork
 6. Observe TPS with 20 players and adjust movement speed or view distance as needed. Do not assume browser-client prediction or visual fidelity is verified by a Maven build.
 
 Design decisions: the brief's 15-heart value is boss health rather than one-hit damage; generated dedicated world is larger than its 100×100 sketch; vanilla sounds replace proprietary dialogue/clarinet recordings. The ocean-entry gate is configurable. Future versions can add additional locations, quests, authorized custom sound packs and more detailed models.
+
+## Bright water and Jellyfish Jam
+
+Bikini Bottom visitors receive a hidden, refreshed night-vision effect, allowing the legacy browser client to see the seabed without changing the sun, world time, or the Evil Squidward schedule. Client-side water fog still depends on the renderer. The plugin removes its effect when visitors leave.
+
+- Right-click either outdoor supply chest at (45, 41, -22) or (-45, 41, -22) to collect one unbreakable Jellyfishing Net (a normal fishing-rod model). These chests are installed in existing worlds on startup if their positions are water; no world reset is required.
+- Swim underwater, point toward a pink-labelled squid surrounded by pink particles, and right-click the net within 14 blocks and clear line of sight. This is a custom instant net cast, not vanilla bobber fishing. Casts have a two-second cooldown; misses and escapes are normal. An escaped jellyfish swims out of play rather than offering guaranteed retries.
+- Weights are mostly small and random; distance from the Bikini Bottom spawn adds at most 1.5 lb. Normal jellyfish weigh 0.5–14.0 lb; rare giant jellyfish weigh 18–43.5 lb and can spawn near the active Evil Squidward at night. Heavier jellyfish are less likely to be caught.
+- The first successful catch unlocks a shared three-place sidebar with names and weights for all active visitors, including future arrivals. The best three individual catches (not unique players) persist in config.yml through restarts. Ties favor the earlier catch. The sidebar restores the previous scoreboard on exit.
+- The net and pink-dye catch souvenirs are temporary adventure items. A full inventory does not invalidate a leaderboard catch. Jellyfish use ordinary squid and legacy-friendly effects, capped at 36 worldwide with local population control, and are cleaned up when visitors leave their area.
+
+Existing worlds and config files remain compatible. Set `bright-water: false` or `jellyfishing.enabled: false` to disable each feature on restart. Automated tests cover the probability and weight rules; in-game Paper and Eaglercraft testing is still needed for visual appearance, interaction packets, and balance.

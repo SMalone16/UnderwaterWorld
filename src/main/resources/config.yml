@@ -6,3 +6,7 @@ boss-health-hearts: 15
 boss-damage-hearts: 2
 boss-radius: 24
 fish-speed: 0.32
+# Visual full-bright effect; does not change the day/night cycle.
+bright-water: true
+jellyfishing:
+  enabled: true

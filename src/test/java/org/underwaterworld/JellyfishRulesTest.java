@@ -1,0 +1,34 @@
+package org.underwaterworld;
+
+import java.util.Random;
+import org.junit.Test;
+import static org.junit.Assert.*;
+
+public class JellyfishRulesTest {
+    @Test public void distanceAddsOnlySmallBonus(){
+        for(int seed=0;seed<1000;seed++){
+            double near=JellyfishRules.weight(new Random(seed),0,false);
+            double far=JellyfishRules.weight(new Random(seed),150,false);
+            assertEquals(1.5,far-near,0.00001);
+            assertEquals(far,JellyfishRules.weight(new Random(seed),1000,false),0.00001);
+        }
+    }
+    @Test public void giantsAreTrueOutliers(){
+        Random random=new Random(42);
+        for(int i=0;i<10000;i++){
+            double normal=JellyfishRules.weight(random,150,false);
+            double giant=JellyfishRules.weight(random,0,true);
+            assertTrue(normal>=.5&&normal<=14);
+            assertTrue(giant>=18&&giant<=42);
+            assertTrue(JellyfishRules.catchChance(giant)<JellyfishRules.catchChance(normal));
+        }
+    }
+    @Test public void heavierCatchesAreHarderAndNeverGuaranteed(){
+        double previous=1;
+        for(int i=1;i<=440;i++){
+            double chance=JellyfishRules.catchChance(i/10.0);
+            assertTrue(chance<=previous&&chance>=.08&&chance<=.75);
+            previous=chance;
+        }
+    }
+}
