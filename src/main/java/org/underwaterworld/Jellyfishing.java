@@ -14,7 +14,8 @@ import org.bukkit.damage.DamageSource;
 import org.bukkit.damage.DamageType;
 import org.bukkit.inventory.meta.LeatherArmorMeta;
 import org.bukkit.event.player.PlayerArmorStandManipulateEvent;
-import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.entity.Snowball;
+import org.bukkit.event.entity.ProjectileLaunchEvent;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.util.RayTraceResult;
 import org.bukkit.event.*;
@@ -81,7 +82,7 @@ final class Jellyfishing implements Listener {
         if(enabled()) {
             for(int[] pos:CHESTS) installChest(pos);
             installChest(SELL);installChest(UPGRADE);
-            createShopkeeper();
+            if(world.isChunkLoaded(-48>>4,37>>4))createShopkeeper();
         }
     }
 
@@ -101,6 +102,7 @@ final class Jellyfishing implements Listener {
         }
     }
     private void createShopkeeper(){
+        if(krabs!=null&&krabs.isValid())return;
         Location at=new Location(world,-47.9,FLOOR+2,37.5,0,0);
         krabs=world.spawn(at,ArmorStand.class,s->{
             s.setGravity(false);s.setInvulnerable(true);s.setPersistent(false);s.setArms(true);
@@ -229,6 +231,12 @@ final class Jellyfishing implements Listener {
         }else if(hit!=null&&hit.getHitEntity() instanceof Squid squid&&throwableTarget(p,squid)){
             squid.damage(10,p);action(p,"Direct hit on Evil Squidward!",NamedTextColor.GREEN);
         }else action(p,"Jellyfish missed!",NamedTextColor.GRAY);
+    }
+    // Never let a tagged catch become an ordinary vanilla snowball (including offhand).
+    @EventHandler(priority=EventPriority.HIGHEST,ignoreCancelled=true)
+    public void cancelVanillaCatch(ProjectileLaunchEvent event){
+        if(event.getEntity() instanceof Snowball snowball&&snowball.getWorld()==world
+                &&caughtWeight(snowball.getItem())>0)event.setCancelled(true);
     }
     private boolean net(ItemStack stack){
         return stack!=null&&stack.getType()==Material.FISHING_ROD&&stack.hasItemMeta()
@@ -393,6 +401,9 @@ final class Jellyfishing implements Listener {
     void tick(Squid boss,boolean night){
         ticks+=5;if(ticks%20!=0)return;
         List<Player> players=world.getPlayers().stream().filter(this::eligible).toList();
+        if(enabled()&&(krabs==null||!krabs.isValid())&&world.isChunkLoaded(-48>>4,37>>4)
+                &&players.stream().anyMatch(p->p.getLocation().distanceSquared(new Location(world,-47.9,FLOOR+2,37.5))<48*48))
+            createShopkeeper();
         for(Player p:world.getPlayers()){
             if(!eligible(p)){detach(p);continue;}
             if(plugin.getConfig().getBoolean("bright-water",true))illuminate(p);else unlight(p);
