@@ -12,6 +12,7 @@ import org.bukkit.event.*;
 import org.bukkit.event.block.Action;
 import org.bukkit.event.player.PlayerFishEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
+import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.inventory.EquipmentSlot;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
@@ -134,6 +135,17 @@ final class Jellyfishing implements Listener {
                 &&event.getHand()!=EquipmentSlot.OFF_HAND&&net(p.getInventory().getItemInMainHand()))cast(p);
     }
 
+    // Legacy clients may send an entity-interaction packet instead of an item-use
+    // packet when the crosshair is directly on a nearby squid.
+    @EventHandler(priority=EventPriority.HIGHEST,ignoreCancelled=true)
+    public void interactEntity(PlayerInteractEntityEvent event){
+        Player p=event.getPlayer();
+        if(!enabled()||!eligible(p)||event.getHand()!=EquipmentSlot.HAND
+                ||!net(p.getInventory().getItemInMainHand())
+                ||!shoal.containsKey(event.getRightClicked().getUniqueId()))return;
+        event.setCancelled(true);cast(p);
+    }
+
     private void cast(Player p){
         if(!wet(p.getEyeLocation())){action(p,"Jellyfish live underwater!",NamedTextColor.RED);return;}
         long now=System.nanoTime();Long last=lastCast.get(p.getUniqueId());
@@ -253,7 +265,9 @@ final class Jellyfishing implements Listener {
         for(int i=0;i<players.size()&&shoal.size()<CAP;i++){
             Player p=players.get((spawnOffset+i)%players.size());Location origin=p.getLocation();
             long nearby=shoal.values().stream().filter(j->j.squid.getLocation().distanceSquared(origin)<20*20).count();
-            if(nearby<LOCAL_CAP&&wet(p.getEyeLocation()))spawn(p,boss,night);
+            long companions=players.stream().filter(other->other.getLocation().distanceSquared(origin)<20*20).count();
+            int localLimit=(int)Math.min(12,LOCAL_CAP+Math.max(0,companions-1));
+            if(nearby<localLimit&&wet(p.getEyeLocation()))spawn(p,boss,night);
         }
         spawnOffset=(spawnOffset+1)%players.size();
     }
